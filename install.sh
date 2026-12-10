@@ -4,9 +4,26 @@
 set -euo pipefail
 
 APP_DIR="${DECKFORGE_DIR:-$HOME/crkd-deckforge}"
-PORT="${DECKFORGE_PORT:-8765}"
 VENV="$APP_DIR/.venv"
 SERVICE="$HOME/.config/systemd/user/crkd-deckforge.service"
+STATE_DIR="${DECKFORGE_STATE:-$HOME/.local/share/crkd-deckforge}"
+
+# Port allocation: DECKFORGE_PORT wins; otherwise prefer 8765 and fall back
+# to 8766 when something already listens there (e.g. an existing DeckForge
+# Input Studio instance). Never runs steamos-readonly disable — the rootfs
+# stays read-only and only user-writable paths are touched.
+port_in_use() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1 && { exec 3>&- 3<&-; return 0; }
+  return 1
+}
+if [[ -n "${DECKFORGE_PORT:-}" ]]; then
+  PORT="$DECKFORGE_PORT"
+elif port_in_use 8765; then
+  PORT=8766
+  echo "==> port 8765 is in use (existing DeckForge Input Studio?) — using $PORT instead"
+else
+  PORT=8765
+fi
 
 echo "==> CRKD DeckForge installer"
 echo "    app dir : $APP_DIR"
@@ -44,13 +61,16 @@ if ! "$VENV/bin/python" -c "import evdev" 2>/dev/null; then
   fi
 fi
 
-# 3. frontend build (optional — needs node)
+# 3. frontend build (optional — needs node). The repo ships a prebuilt
+# dist/ so stock Decks (no Node) still get the full UI.
 if command -v npm >/dev/null; then
   echo "==> building frontend"
   (cd frontend && npm install --no-audit --no-fund >/dev/null 2>&1 && npm run build) \
-    || echo "    frontend build skipped (offline? UI unavailable, API still works)"
+    || echo "    frontend build skipped — using prebuilt dist/ if present"
+elif [[ -f frontend/dist/index.html ]]; then
+  echo "    npm not found — using prebuilt frontend/dist/ (UI available)"
 else
-  echo "    npm not found — skipping frontend build (API-only mode)"
+  echo "    npm not found and no prebuilt dist/ — API-only mode"
 fi
 
 # 4. systemd user service
@@ -75,17 +95,23 @@ systemctl --user daemon-reload
 systemctl --user enable --now crkd-deckforge.service || \
   echo "    could not enable service — start manually: $VENV/bin/uvicorn main:app --port $PORT"
 
-# 5. optional udev rule
+# 5. optional udev rule (written via sudo tee; rootfs stays read-only apart
+# from this one sudo-managed file — steamos-readonly is NEVER disabled)
 read -r -p "==> Install udev permission rule for CRKD guitar? [y/N] " ans || ans=n
 if [[ "${ans,,}" == "y" ]]; then
-  sudo install -Dm644 /dev/stdin /etc/udev/rules.d/99-crkd-guitar.rules <<'EOF' || echo "    udev install needs sudo — rerun as deck or apply manually"
+  sudo tee /etc/udev/rules.d/99-crkd-guitar.rules >/dev/null <<'EOF' || echo "    udev install needs sudo — rerun as deck or apply manually"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*CRKD*", MODE="0666", TAG+="uaccess"
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*Gibson*", MODE="0666", TAG+="uaccess"
 EOF
   sudo udevadm control --reload-rules && sudo udevadm trigger || true
 fi
 
-# 6. optional Decky symlink
+# 6. publish the chosen port so the Decky plugin shim can find the backend
+mkdir -p "$STATE_DIR"
+printf '{"port": %s}\n' "$PORT" > "$STATE_DIR/backend_port.json"
+echo "    port published to $STATE_DIR/backend_port.json"
+
+# 7. optional Decky symlink
 if [[ -d "$HOME/homebrew/plugins" ]]; then
   read -r -p "==> Link Decky plugin into homebrew? [y/N] " ans2 || ans2=n
   if [[ "${ans2,,}" == "y" ]]; then

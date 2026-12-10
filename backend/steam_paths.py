@@ -111,6 +111,31 @@ def controller_config_dir(root: Path | None = None, userid: str | None = None,
     return root / "userdata" / uid / "config" / "controller_bases" / app_id
 
 
+def controller_configs_dir(root: Path | None = None, userid: str | None = None,
+                           app_id: str = STAGE_TOUR_APPID) -> Path | None:
+    """Steam's canonical per-app controller config location:
+    <steam_root>/steamapps/common/Steam Controller Configs/<USER_ID>/config/<APP_ID>/
+    This is where Gaming Mode looks first; writing here (instead of only the
+    legacy userdata/controller_bases path) is what stops Steam from silently
+    ignoring or overwriting the generated profile.
+    """
+    root = root or find_steam_root()
+    if not root:
+        return None
+    uid = userid or _guess_primary_userid()
+    return root / "steamapps" / "common" / "Steam Controller Configs" / uid / "config" / app_id
+
+
+def localconfig_path(root: Path | None = None, userid: str | None = None) -> Path | None:
+    root = root or find_steam_root()
+    if not root:
+        return None
+    uid = userid or _guess_primary_userid()
+    if not uid:
+        return None
+    return root / "userdata" / uid / "config" / "localconfig.vdf"
+
+
 def find_installed_games(root: Path | None = None) -> list[dict]:
     """Scan libraryfolders.vdf + appmanifest files for installed titles."""
     root = root or find_steam_root()

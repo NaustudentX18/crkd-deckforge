@@ -25,18 +25,26 @@ The in-app Mode Guide button shows this with pictures.
 
 1. **Steam VDF Mapper** tab → choose game (Stage Tour `4452700` is pre-highlighted when installed;
    non-Steam shortcuts are listed too).
-2. Choose profile → **⚡ Write .vdf to Steam**.
+2. Choose profile → **⚡ Write .vdf to Steam**. The profile is written to the canonical
+   location Gaming Mode reads first — `~/.local/share/Steam/steamapps/common/Steam
+   Controller Configs/<USER_ID>/config/<APP_ID>/` — plus the legacy per-user
+   `config/controller_bases/` path, and the template reference in
+   `~/.local/share/Steam/userdata/<USER_ID>/config/localconfig.vdf` is synchronized
+   (timestamped `.bak` backups, atomic writes).
 3. In Gaming Mode, reconnect the controller (flip the Mode Dial or replug the dongle).
    `controller_config` files are read on controller connect; Steam will not hot-swap them mid-session.
-4. To undo: backups live in `~/.local/share/crkd-deckforge/backups/` — copy the newest `.bak`
-   back over the `.vdf`.
+4. To undo: backups live next to each written file as `.vdf-<timestamp>.bak` — copy the
+   newest one back over the `.vdf`. The mapper's "Timestamped backups" panel lists them.
 
 ## 4. Decky plugin
 
-If `--decky` was passed to `install.sh` (or you run it manually), the plugin appears in Decky.
+If you accepted the Decky link prompt in `install.sh`, the plugin appears in Decky.
 Open the `...` Quick Access Menu during a game → **CRKD DeckForge** → switch profiles with one tap.
-It talks to the same `127.0.0.1:8765` service, so the systemd user unit must be running
-(`systemctl --user status crkd-deckforge`).
+It talks to the same backend service (stdlib-only Python shim — no venv imports), so the
+systemd user unit must be running (`systemctl --user status crkd-deckforge`). The backend
+port is discovered automatically: `$DECKFORGE_BACKEND` / `$DECKFORGE_PORT` env, then
+`~/.local/share/crkd-deckforge/backend_port.json` (written by the installer and the backend
+at startup), then a live probe of 8765 → 8766.
 
 ## Troubleshooting
 
@@ -51,13 +59,18 @@ It talks to the same `127.0.0.1:8765` service, so the systemd user unit must be 
   unplug/replug.
 
 **Steam Input ignores the written .vdf**
-- Confirm you wrote into the *right* userdata dir: `~/.local/share/Steam/userdata/<your-steamid>/config/controller_bases/<appid>/`.
+- Confirm you wrote into the *right* userdata dir: `~/.local/share/Steam/userdata/<your-steamid>/config/localconfig.vdf`
+  references the profile, and the `.vdf` itself lives in `~/.local/share/Steam/steamapps/common/Steam
+  Controller Configs/<USER_ID>/config/<APP_ID>/` (Gaming Mode reads that path first).
 - Big Picture may still ask to pick a template once — choose "Load existing" / the DeckForge profile.
 - Mode 9 KeyJam devices enumerate as keyboard+mouse; Steam Input treats them as keyboard templates.
   Use the `keyjam_mode9` profile for those.
 
 **Port 8765 busy**
-- `DECKFORGE_PORT=8799 ./install.sh` or edit `~/.config/systemd/user/crkd-deckforge.service`.
+- `./install.sh` now auto-falls back to `8766` and records the port in
+  `~/.local/share/crkd-deckforge/backend_port.json` (the Decky shim reads it).
+  To force a specific port: `DECKFORGE_PORT=8799 ./install.sh`, or edit
+  `~/.config/systemd/user/crkd-deckforge.service`.
 
 **1000 Hz not reached**
 - Bluetooth caps at ~125 Hz by design. Use the 2.4 GHz dongle (USB-C extension cable recommended

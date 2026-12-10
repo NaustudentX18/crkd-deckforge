@@ -11,6 +11,7 @@ running games keep exclusive access to the controller.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import threading
@@ -173,8 +174,6 @@ def _enrich_with_pyudev(dev: InputDevice) -> None:
         ctx = pyudev.Context()
         for d in ctx.list_devices(subsystem="input"):
             if d.device_path and os.path.basename(d.device_path) == os.path.basename(dev.path):
-                for parent in d.find_parent_and_children or []:
-                    pass
                 node = d
                 for _ in range(4):
                     p = node.find_parent("usb") if hasattr(node, "find_parent") else None
@@ -191,6 +190,27 @@ def _enrich_with_pyudev(dev: InputDevice) -> None:
                 break
     except Exception:
         pass
+
+
+def group_composite_devices(devices: list[InputDevice]) -> dict[str, list[InputDevice]]:
+    """Group event nodes that belong to the same physical device.
+
+    Multi-interface modes (Mode 9 KeyJam exposes separate keyboard + mouse/
+    analog nodes; 1000Hz dongle / USB-C / Bluetooth each enumerate as several
+    event* nodes) share the same kernel `phys` path (e.g.
+    `usb-0079:00/0079:1234 iface0`) or the same `uniq` id. Grouping by phys
+    first, then uniq, then USB topology (vid:pid) lets the UI treat them as
+    one controller instead of N unrelated devices.
+    """
+    groups: dict[str, list[InputDevice]] = {}
+    for d in devices:
+        key = d.phys or d.uniq
+        if not key and d.vid is not None:
+            key = f"usb:{d.vid:04x}:{d.pid:04x}"
+        if not key:
+            key = d.path or d.name or "unknown"
+        groups.setdefault(key, []).append(d)
+    return groups
 
 
 def list_devices() -> list[InputDevice]:
@@ -211,7 +231,13 @@ def list_devices() -> list[InputDevice]:
 
 
 def classify_crkd(devices: list[InputDevice]) -> dict[str, Any]:
-    """Summarize CRKD controller state: connection type + mode (gamepad vs KeyJam)."""
+    """Summarize CRKD controller state: connection type + mode (gamepad vs KeyJam).
+
+    Also reports composite grouping: multi-interface modes (Mode 9 KeyJam
+    keyboard+mouse nodes, 1000Hz dongle, USB-C, Bluetooth) that share a
+    physical device path are grouped so the UI shows one controller, not
+    several stray devices.
+    """
     crkd = [d for d in devices if d.is_crkd]
     gamepads = [d for d in crkd if d.is_gamepad and not d.is_keyboard]
     keyboards = [d for d in crkd if d.is_keyboard]
@@ -220,6 +246,7 @@ def classify_crkd(devices: list[InputDevice]) -> dict[str, Any]:
              any("2.4" in d.name for d in crkd)
     bluetooth = any(d.bus == "bluetooth" or "bluetooth" in d.name.lower() for d in crkd)
     wired = any(d.bus == "usb" and not bluetooth and not dongle for d in crkd)
+    groups = group_composite_devices(crkd)
     return {
         "detected": bool(crkd),
         "devices": [d.to_dict() for d in crkd],
@@ -227,6 +254,10 @@ def classify_crkd(devices: list[InputDevice]) -> dict[str, Any]:
         "gamepad_devices": [d.to_dict() for d in gamepads],
         "keyjam_devices": [d.to_dict() for d in keyboards + mice],
         "connection": "bluetooth" if bluetooth else "2.4ghz-dongle" if dongle else "wired" if wired else "unknown",
+        "composite_groups": [
+            {"key": k, "interfaces": [d.to_dict() for d in v], "count": len(v)}
+            for k, v in groups.items()
+        ],
         "polling_note": "Use /api/polling to measure live rate; 1000Hz dongle/wired, BT typically 125Hz.",
     }
 
@@ -280,7 +311,7 @@ class EventStream:
                         key = getattr(ev, "type", None)
                         code = getattr(ev, "code", None)
                         val = getattr(ev, "value", None)
-                        tname = {1: "key", 2: "axis", 3: "abs", 17: "hat", 4: "misc", 5: "syn"}.get(key, "other")
+                        tname = {1: "key", 2: "rel", 3: "abs", 4: "misc", 5: "syn"}.get(key, "other")
                         name = self._name_for(key, code)
                         self._counts[name] = self._counts.get(name, 0) + 1
                         self.on_event({
@@ -318,6 +349,71 @@ class EventStream:
                 "avg_interval_ms": round(avg, 3)}
 
 
+async def async_read_loop(path: str, on_event: Callable[[dict], None],
+                          stop: asyncio.Event | None = None) -> None:
+    """Non-blocking asyncio reader over /dev/input/event*.
+
+    Uses evdev's async fd integration (loop.add_reader) so the event loop —
+    and therefore the WebSocket server and Gaming Mode's own input path —
+    are never blocked. The device is opened in passive observe mode only:
+    grab() is NEVER called, so Steam Input and running games (Stage Tour,
+    Clone Hero, YARG) keep exclusive ownership of the controller.
+
+    `on_event` is invoked synchronously with plain dicts (thread-safe: this
+    runs on the loop thread, so no marshalling is needed).
+    """
+    import evdev  # type: ignore
+    loop = asyncio.get_running_loop()
+    stop = stop or asyncio.Event()
+    dev = evdev.InputDevice(path)
+    # Passive read only — deliberately no dev.grab(): grabbing here would
+    # steal input from Stage Tour / the active game.
+    fd = dev.fd
+    intervals: list[float] = []
+    last_ts = 0.0
+
+    def _readable() -> None:
+        nonlocal last_ts
+        try:
+            for ev in dev.read():
+                now = time.monotonic()
+                if last_ts:
+                    intervals.append((now - last_ts) * 1000)
+                    if len(intervals) > 200:
+                        del intervals[:-100]
+                last_ts = now
+                key = getattr(ev, "type", None)
+                code = getattr(ev, "code", None)
+                val = getattr(ev, "value", None)
+                tname = {1: "key", 2: "axis", 3: "abs", 4: "misc", 5: "syn"}.get(key, "other")
+                on_event({
+                    "type": tname,
+                    "code": int(code) if code is not None else None,
+                    "value": int(val) if val is not None else None,
+                    "name": EventStream._name_for(key, code),
+                    "ts": getattr(ev, "ts", now),
+                })
+        except OSError:
+            loop.remove_reader(fd)
+            if not stop.is_set():
+                on_event({"type": "closed"})
+            stop.set()
+
+    loop.add_reader(fd, _readable)
+    try:
+        await stop.wait()
+    finally:
+        try:
+            loop.remove_reader(fd)
+        except (ValueError, KeyError):
+            pass
+        try:
+            dev.close()
+        except Exception:
+            pass
+        on_event({"type": "closed"})
+
+
 _UDEV_RULE = """# CRKD DeckForge — SteamOS input permissions for the CRKD Gibson Les Paul
 # Blueberry Burst Pro (dongle / wired USB-C / Bluetooth HID).
 # Install location: /etc/udev/rules.d/99-crkd-guitar.rules  (read-only root:
@@ -345,5 +441,5 @@ def udev_status(rules_path: str = "/etc/udev/rules.d/99-crkd-guitar.rules") -> d
         "has_mode_0666": 'MODE="0666"' in content,
         "has_uaccess": 'TAG+="uaccess"' in content,
         "content": content,
-        "fix_command": "sudo install -Dm644 /dev/stdin /etc/udev/rules.d/99-crkd-guitar.rules && sudo udevadm control --reload-rules && sudo udevadm trigger",
+        "fix_command": "sudo tee /etc/udev/rules.d/99-crkd-guitar.rules > /dev/null << 'EOF'\n<rule text>\nEOF\nsudo udevadm control --reload-rules && sudo udevadm trigger",
     }

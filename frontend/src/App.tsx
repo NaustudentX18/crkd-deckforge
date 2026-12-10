@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useGamepadNav } from './hooks/useGamepadNav';
 import { useInputSocket } from './hooks/useInputSocket';
+import BrandLogo from './components/BrandLogo';
 import GuitarVisualizer from './components/GuitarVisualizer';
 import ModeGuideModal from './components/ModeGuideModal';
 import SteamProfileEditor from './components/SteamProfileEditor';
@@ -48,9 +49,10 @@ export default function App() {
     <div className="h-full flex flex-col">
       {/* header */}
       <header className="flex items-center gap-3 px-4 py-2 border-b border-oled-edge bg-oled-panel">
-        <img src="/logo.svg" alt="" className="h-8 w-8" onError={(e) => ((e.target as HTMLImageElement).style.display = 'none')} />
+        <BrandLogo size={34} />
         <h1 className="text-lg font-bold tracking-wide">
           CRKD <span className="text-berry-light">DeckForge</span>
+          <span className="ml-2 align-middle text-[9px] font-semibold uppercase tracking-[0.25em] text-slate-500">Studio</span>
         </h1>
         <span className={`ml-2 px-2 py-0.5 rounded text-xs font-semibold ${
           crkd?.detected
@@ -91,7 +93,7 @@ export default function App() {
               <h2 className="font-semibold mb-3 text-berry-light">Live Guitar Visualizer</h2>
               <GuitarVisualizer
                 frets={input.frets} strum={input.strum} whammy={input.whammy}
-                tilt={input.tilt} sticks={input.sticks} dpad={input.dpad}
+                tilt={input.tilt} sticks={input.sticks} buttons={input.buttons} dpad={input.dpad}
               />
             </section>
             <section className="space-y-4">
@@ -118,7 +120,7 @@ export default function App() {
               <h2 className="font-semibold mb-3 text-berry-light">Input Tester — press frets, strum, tilt, move the whammy</h2>
               <GuitarVisualizer
                 frets={input.frets} strum={input.strum} whammy={input.whammy}
-                tilt={input.tilt} sticks={input.sticks} dpad={input.dpad} large
+                tilt={input.tilt} sticks={input.sticks} buttons={input.buttons} dpad={input.dpad} large
               />
             </section>
             <section className="lg:col-span-2 bg-oled-panel border border-oled-edge rounded-xl p-4 flex flex-col">
@@ -193,7 +195,7 @@ function Diagnostics({ evdevOk }: { evdevOk: boolean | null }) {
           <li>evdev streaming: {evdevOk === null ? 'checking…' : evdevOk ? 'OK' : 'unavailable — UI falls back to /proc parsing'}</li>
           <li>Udev rule: see Udev Fix card on Dashboard</li>
           <li>State dir: ~/.local/share/crkd-deckforge (writable, SteamOS-safe)</li>
-          <li>Service: crkd-deckforge.service (systemd user, port 8765)</li>
+          <li>Service: crkd-deckforge.service (systemd user, port {location.port || 8765} — falls back to 8766 if 8765 is taken)</li>
         </ul>
       </section>
       <section className="bg-oled-panel border border-oled-edge rounded-xl p-4">

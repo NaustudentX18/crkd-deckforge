@@ -28,6 +28,37 @@ PROFILE_DIR = BASE_DIR / "profiles"
 STATE_DIR = Path(os.environ.get("DECKFORGE_STATE", Path.home() / ".local/share/crkd-deckforge"))
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 
+DEFAULT_PORT = 8765
+FALLBACK_PORT = 8766  # used when an existing DeckForge Input Studio holds 8765
+
+
+def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    """True if something is already listening on `port`."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
+def resolve_port(preferred: int = DEFAULT_PORT, fallback: int = FALLBACK_PORT) -> int:
+    """Pick the port: DECKFORGE_PORT env wins; else preferred if free, else
+    fallback if free, else preferred (uvicorn will then fail loudly with the
+    clear 'address already in use' message)."""
+    env_port = os.environ.get("DECKFORGE_PORT")
+    if env_port and env_port.isdigit():
+        return int(env_port)
+    if not port_in_use(preferred):
+        return preferred
+    if not port_in_use(fallback):
+        return fallback
+    return preferred
+
+
+def write_backend_port_file(port: int) -> None:
+    """Publish the chosen port so the Decky plugin / frontend can find us."""
+    (STATE_DIR / "backend_port.json").write_text(json.dumps({"port": port}))
+
+
 app = FastAPI(title="CRKD DeckForge", version="1.0.0",
               description="Controller config, live input visualizer and Steam Input .vdf generator for the CRKD Gibson Les Paul Blueberry Burst Pro on Steam Deck OLED.")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -58,9 +89,9 @@ class UdevInstallReq(BaseModel):
 
 @app.post("/api/udev/install")
 def api_udev_install(req: UdevInstallReq) -> dict:
-    """Generate the udev rule and attempt to install it. On SteamOS the
-    rootfs is read-only, so we try sudo tee; if that fails we return the
-    exact command for the user to run in Desktop Mode's Konsole."""
+    """Generate the udev rule and attempt to install it via sudo tee (SteamOS
+    read-only root allows /etc writes under sudo; we never touch the rootfs
+    mount itself). If sudo is unavailable we return the exact command."""
     vid = int(req.vid, 16) if req.vid else None
     pid = int(req.pid, 16) if req.pid else None
     rule = dd.udev_rule_text(vid, pid)
@@ -69,8 +100,8 @@ def api_udev_install(req: UdevInstallReq) -> dict:
     tmp.write_text(rule)
     result: dict[str, Any] = {"rule": rule, "installed": False}
     try:
-        subprocess.run(["sudo", "-n", "install", "-Dm644", str(tmp), str(dest)],
-                       check=True, capture_output=True, timeout=10)
+        subprocess.run(f"sudo tee {dest} > /dev/null << 'CRKD-EOF'\n{rule}\nCRKD-EOF",
+                       shell=True, check=True, capture_output=True, timeout=10)
         subprocess.run(["sudo", "-n", "udevadm", "control", "--reload-rules"],
                        check=True, capture_output=True, timeout=10)
         subprocess.run(["sudo", "-n", "udevadm", "trigger"],
@@ -79,7 +110,7 @@ def api_udev_install(req: UdevInstallReq) -> dict:
     except Exception:
         result["installed"] = False
         result["manual_command"] = (
-            f"sudo install -Dm644 {tmp} /etc/udev/rules.d/99-crkd-guitar.rules && "
+            f"sudo tee {dest} > /dev/null << 'EOF'\n{rule}\nEOF && "
             "sudo udevadm control --reload-rules && sudo udevadm trigger"
         )
     return result
@@ -147,11 +178,31 @@ def api_profile_apply(profile_id: str, req: ApplyReq) -> dict:
     uid = req.userid or sp._guess_primary_userid()
     if not uid:
         raise HTTPException(404, "No Steam userdata directory found")
-    cfg_dir = root / "userdata" / uid / "config" / "controller_bases" / req.appid
-    target = cfg_dir / f"{profile_id}.vdf"
     text = vg.build_controller_config_vdf(prof, req.appid)
-    info = vg.safe_write(target, text)
-    info.update({"appid": req.appid, "userid": uid, "config_dir": str(cfg_dir),
+    written: list[dict] = []
+    # 1) Canonical location Gaming Mode reads first:
+    #    steamapps/common/Steam Controller Configs/<USER_ID>/config/<APP_ID>/
+    canonical = sp.controller_configs_dir(root, uid, req.appid)
+    if canonical:
+        written.append(vg.safe_write(canonical / f"{profile_id}.vdf", text))
+    # 2) Legacy per-user location kept in sync for older Steam builds
+    legacy = root / "userdata" / uid / "config" / "controller_bases" / req.appid
+    written.append(vg.safe_write(legacy / f"{profile_id}.vdf", text))
+    # 3) Synchronize the template/config reference in localconfig.vdf so
+    #    Gaming Mode resolves this profile for this AppID instead of
+    #    falling back to (or overwriting) a default template.
+    lc_info = None
+    lc = sp.localconfig_path(root, uid)
+    if lc:
+        try:
+            lc_info = vg.sync_localconfig(lc, req.appid, profile_id)
+        except Exception as exc:
+            lc_info = {"error": str(exc)}
+    info = written[0]
+    info.update({"appid": req.appid, "userid": uid,
+                 "config_dir": str(canonical or legacy),
+                 "written": [w["target"] for w in written],
+                 "localconfig_sync": lc_info,
                  "reload_hint": sp.steam_relaunch_hint()})
     # record active profile for the Decky plugin
     (STATE_DIR / "active_profile.json").write_text(json.dumps(
@@ -165,11 +216,24 @@ def api_backups() -> list[dict]:
     if not root:
         return []
     uid = sp._guess_primary_userid()
-    base = root / "userdata" / uid / "config" / "controller_bases"
-    out = []
-    for appdir in sorted(base.glob("*")) if base.exists() else []:
-        out.extend(vg.list_backups(appdir))
-    return out
+    bases = [
+        root / "userdata" / uid / "config" / "controller_bases",
+        root / "steamapps" / "common" / "Steam Controller Configs" / uid / "config",
+        root / "userdata" / uid / "config",  # localconfig.vdf backups live here
+    ]
+    out: list[dict] = []
+    seen: set[str] = set()
+    for base in bases:
+        targets = [base] if base.name == "config" else (
+            [d for d in sorted(base.glob("*"))] if base.exists() else [])
+        for appdir in targets:
+            if not appdir.is_dir():
+                continue
+            for b in vg.list_backups(appdir):
+                if b["path"] not in seen:
+                    seen.add(b["path"])
+                    out.append(b)
+    return sorted(out, key=lambda d: d["mtime"], reverse=True)
 
 
 @app.get("/api/active-profile")
@@ -237,14 +301,26 @@ async def ws_input(ws: WebSocket) -> None:
             pass
 
     stream: dd.EventStream | None = None
+    read_task: asyncio.Task | None = None
+    stop_event: asyncio.Event | None = None
     try:
         first = await ws.receive_text()
         msg = json.loads(first)
         if msg.get("action") == "start" and msg.get("path"):
-            stream = dd.EventStream(msg["path"], on_event=push)
-            stream.start()
-            await ws.send_json({"type": "info", "msg": f"streaming {msg['path']}",
-                                "polling": stream.polling_stats()})
+            if dd._evdev_available():
+                # Preferred path: non-blocking asyncio reads over the evdev
+                # fd. Never grabs the device, so Stage Tour / the active game
+                # keep exclusive input access.
+                stop_event = asyncio.Event()
+                read_task = asyncio.create_task(
+                    dd.async_read_loop(msg["path"], push, stop_event))
+                await ws.send_json({"type": "info", "msg": f"streaming {msg['path']} (async)",
+                                    "polling": {"hz": None, "samples": 0}})
+            else:
+                stream = dd.EventStream(msg["path"], on_event=push)
+                stream.start()
+                await ws.send_json({"type": "info", "msg": f"streaming {msg['path']}",
+                                    "polling": stream.polling_stats()})
         elif msg.get("action") == "list":
             await ws.send_json({"type": "info", "devices": dd.classify_crkd(dd.list_devices())})
         while True:
@@ -258,6 +334,10 @@ async def ws_input(ws: WebSocket) -> None:
         except Exception:
             pass
     finally:
+        if stop_event:
+            stop_event.set()
+        if read_task:
+            read_task.cancel()
         if stream:
             stream.stop()
 
@@ -272,4 +352,6 @@ if DIST.exists():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+    port = resolve_port()
+    write_backend_port_file(port)
+    uvicorn.run(app, host="127.0.0.1", port=port)

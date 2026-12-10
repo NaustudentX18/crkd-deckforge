@@ -58,7 +58,7 @@ Everything lives under `/home/deck/` — the SteamOS read-only root filesystem i
 | Area | What you get |
 |---|---|
 | 🔍 **Detection** | `/api/devices` enumerates `/dev/input/event*` via `evdev`, enriches with `pyudev` USB descriptors, and falls back to parsing `/proc/bus/input/devices` so it works even before deps are installed. Live badge: *Mode 1 Gamepad* vs *Mode 9 KeyJam*, plus transport (dongle / wired / BT). |
-| 🎸 **Live tester** | WebSocket `/ws/input` streams raw evdev events; the Blueberry Burst SVG visualizer renders fret glow, strum direction, whammy angle, tilt, sticks and D-pad. Raw event log beside it. |
+| 🎸 **Live tester** | WebSocket `/ws/input` streams raw evdev events via non-blocking `asyncio` reads (never grabs the device); the Blueberry Burst SVG visualizer renders fret glow, strum direction, whammy angle + % readout, tilt/overdrive badge, both sticks, the 8-button nav hub (A/B/X/Y/LB/RB/LT/RT), View/Menu/CRKD buttons and the headstock D-pad. Raw event log beside it. |
 | ⚡ **Polling verification** | One button measures the real event rate for 1.5 s and tells you if you're at 1000 Hz or stuck on Bluetooth's 125 Hz. |
 | 🔧 **udev one-click fix** | Checks `/etc/udev/rules.d/99-crkd-guitar.rules` for `MODE="0666"` + `TAG+="uaccess"`, generates the rule for your VID/PID, installs it when sudo allows, otherwise hands you the exact command. |
 | 💾 **VDF generator** | Three shipped profiles (**Stage Tour 4452700** hybrid, **Universal XInput**, **KeyJam Mode 9**) + custom remapper JSONs. Atomic write, timestamped backups, backup browser, `steam://` reload helper. |
@@ -85,7 +85,11 @@ The installer:
 Then open **http://127.0.0.1:8765** in Steam's built-in browser or Desktop Mode's browser.
 
 > **Note:** port `8765` matches the DeckForge Input Studio ecosystem convention.
-> If something already owns it, run with `DECKFORGE_PORT=8799 ./install.sh`.
+> The installer auto-detects a conflict: if something already owns `8765`
+> (e.g. an existing DeckForge Input Studio), it switches to `8766` and writes
+> the chosen port to `~/.local/share/crkd-deckforge/backend_port.json`, which
+> the Decky plugin shim reads to find the backend. You can also force a port
+> with `DECKFORGE_PORT=8799 ./install.sh`.
 
 ## Usage
 

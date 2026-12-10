@@ -106,8 +106,13 @@ def test_build_controller_config_vdf_from_profiles():
         cc = parsed["controller_config"]
         assert cc["profile_id"] == pid
         assert cc["activate_standard_gamepad"] == "1"
-        # bindings made it through
-        assert "binding" in json_bindings(cc), f"{pid}: bindings missing"
+        # bindings made it through — indexed form ("1", "2", ...) so every
+        # binding survives VDF parsing (duplicate same-name keys collapse)
+        bindings = json_bindings(cc)
+        indexed = [k for k in bindings if k.isdigit()]
+        assert indexed, f"{pid}: indexed bindings missing (got {list(bindings)[:5]})"
+        first = bindings[indexed[0]]
+        assert "source" in first and "output" in first, f"{pid}: binding entry incomplete"
 
 
 def json_bindings(cc: dict):

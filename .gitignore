@@ -6,7 +6,6 @@ __pycache__/
 
 # Node
 node_modules/
-frontend/dist/
 *.tsbuildinfo
 
 # Local state & logs

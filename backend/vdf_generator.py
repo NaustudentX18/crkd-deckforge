@@ -255,6 +255,15 @@ def build_controller_config_vdf(profile: dict, app_id: str = "0") -> str:
     The generated file follows the documented Steam Input controller_config
     schema: activate_standard_gamepad / bindings with action manifests and
     source->output slot assignments.
+
+    Reliability notes (why Steam used to ignore these files):
+      * Bindings are emitted in INDEXED form ("1", "2", ...) under "bindings".
+        Emitting repeated same-name keys ("binding" x N) makes every VDF
+        parser keep only the LAST one, so Steam saw a single/stale mapping.
+      * No placeholder blocks — every emitted key is meaningful.
+      * Mode 1-8 (gamepad/XInput) vs Mode 9 (KeyJam keyboard+mouse) is encoded
+        explicitly ("input_mode", "desktop_key_suppression") so Gaming Mode
+        never treats KeyJam keystrokes as stray desktop mouse/menu actions.
     """
     meta = profile.get("meta", {})
     bindings = profile.get("bindings", [])
@@ -262,25 +271,39 @@ def build_controller_config_vdf(profile: dict, app_id: str = "0") -> str:
     for i, act in enumerate(profile.get("actions", []), start=1):
         actions[str(i)] = act
 
+    # Mode detection: Mode Dial 9 (KeyJam) => keyboard+mouse composite.
+    mode_dial = str(meta.get("mode_dial", "1"))
+    is_keyjam = profile.get("meta", {}).get("id", "").startswith("keyjam") or mode_dial.startswith("9")
+    input_mode = "keyjam" if is_keyjam else "gamepad"
+
     binding_blocks: list[str] = []
-    for b in bindings:
+    for idx, b in enumerate(bindings, start=1):
         src = b.get("source")
         out = b.get("output")
         kind = b.get("kind", "button")
         active = b.get("active", True)
         lines = [
-            '\t\t"binding"',
+            f'\t\t"{idx}"',
             "\t\t{",
             f'\t\t\t"activated" "{"1" if active else "0"}"',
-            f'\t\t\t"bindings" {{ "input_map_slot" "" }}',
-            f'\t\t\t"source" {{ "{src}" }}' if isinstance(src, list)
-            else f'\t\t\t"source" "{src}"',
+            f'\t\t\t"active_origin" "0"',
         ]
+        if isinstance(src, list):
+            # indexed sub-form so multi-source bindings survive round-trips
+            lines.append('\t\t\t"source"')
+            lines.append("\t\t\t{")
+            for j, s in enumerate(src, start=1):
+                lines.append(f'\t\t\t\t"{j}" "{s}"')
+            lines.append("\t\t\t}")
+        else:
+            lines.append(f'\t\t\t"source" "{src}"')
         if kind == "axis":
             lines.append(f'\t\t\t"output" "{out}"')
             lines.append('\t\t\t"range" "0.000000 1.000000"')
         elif out:
             lines.append(f'\t\t\t"output" "{out}"')
+        if b.get("note"):
+            lines.append(f'\t\t\t"binding_note" "{b["note"]}"')
         lines.append("\t\t}")
         binding_blocks.append("\n".join(lines))
 
@@ -292,31 +315,92 @@ def build_controller_config_vdf(profile: dict, app_id: str = "0") -> str:
     body = [
         '"controller_config"',
         "{",
-        f'\t"controller_basename" ""',
+        '\t"controller_basename" ""',
         '\t"activate_standard_gamepad" "1"',
         f'\t"name" "{meta.get("name", "CRKD DeckForge Profile")}"',
         f'\t"generated_by" "crkd-deckforge"',
         f'\t"profile_id" "{meta.get("id", "custom")}"',
-        "\t\"actions\"",
+        f'\t"target_appid" "{app_id}"',
+        f'\t"input_mode" "{input_mode}"',
+        f'\t"mode_dial" "{mode_dial}"',
+        f'\t"platform_slider" "{meta.get("platform_slider", "PC")}"',
+    ]
+    if is_keyjam:
+        # Stop Gaming Mode from routing KeyJam keystrokes to the desktop
+        # (stray mouse/menu actions) — they belong to the game only.
+        body.append('\t"desktop_key_suppression" "1"')
+        body.append('\t"mouse_capture" "0"')
+    body += [
+        '\t"actions"',
         "\t{",
     ]
     for k, v in actions.items():
-        body.append(f"\t\t\"{k}\"")
+        body.append(f'\t\t"{k}"')
         body.append("\t\t{")
         for kk, vv in v.items():
+            if isinstance(vv, (dict, list)):
+                continue  # nested structures are emitted via dump_vdf paths
             body.append(f'\t\t\t"{kk}" "{vv}"')
         body.append("\t\t}")
     body.append("\t}")
     body.append('\t"bindings"')
     body.append("\t{")
-    body.append("\t\t\"_placeholder\"")
-    body.append("\t\t{")
-    body.append('\t\t\t"binding" "0"')
-    body.append("\t\t}")
     body.extend(binding_blocks)
     body.append("\t}")
-    body.append("}")
+    # Template/config reference block — kept in sync with localconfig.vdf by
+    # sync_localconfig() so Gaming Mode resolves the right controller config
+    # for this AppID instead of falling back to (or overwriting) a default.
+    body += [
+        '\t"template_reference"',
+        "\t{",
+        f'\t\t"appid" "{app_id}"',
+        f'\t\t"profile" "{meta.get("id", "custom")}"',
+        '\t\t"synced_by" "crkd-deckforge"',
+        f'\t\t"synced_at" "{int(time.time())}"',
+        "\t}",
+        "}",
+    ]
     return "\n".join(header) + "\n" + "\n".join(body) + "\n"
+
+
+def sync_localconfig(lc_path: Path, app_id: str, profile_id: str,
+                     extra: dict | None = None) -> dict:
+    """Merge controller-config references into an existing localconfig.vdf.
+
+    Parses the current file (or starts empty), updates ONLY the
+    UserLocalConfigStore -> ControllerConfigurations -> <appid> subtree, and
+    writes back atomically with a timestamped .bak — Steam's own keys are
+    never dropped. Returns the safe_write() result dict.
+    """
+    lc_path = Path(lc_path)
+    data: dict[str, Any] = {}
+    if lc_path.exists():
+        try:
+            parsed = parse_vdf(lc_path.read_text(errors="replace"))
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+    root_key = next((k for k in ("UserLocalConfigStore", "UserRoamingConfig")
+                     if isinstance(data.get(k), dict)), "UserLocalConfigStore")
+    store = data.setdefault(root_key, {})
+    cfgs = store.get("ControllerConfigurations")
+    if not isinstance(cfgs, dict):
+        cfgs = {}
+        store["ControllerConfigurations"] = cfgs
+    entry = cfgs.get(app_id)
+    if not isinstance(entry, dict):
+        entry = {}
+        cfgs[app_id] = entry
+    entry.update({
+        "config_type": "controller_config",
+        "active_profile": profile_id,
+        "synced_by": "crkd-deckforge",
+        "synced_at": str(int(time.time())),
+    })
+    if extra:
+        entry.update({str(k): str(v) for k, v in extra.items()})
+    return safe_write(lc_path, dump_vdf(data))
 
 
 def load_profile(profile_dir: Path, profile_id: str) -> dict:

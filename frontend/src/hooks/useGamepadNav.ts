@@ -76,9 +76,18 @@ export function useGamepadNav(enabled = true) {
           else if (dpad.left || ax < -0.6) { moveFocus('left'); lastMove.current = now; }
           else if (dpad.right || ax > 0.6) { moveFocus('right'); lastMove.current = now; }
         }
-        // A = activate
+        // A = activate, B = escape (blur focus / close modal)
         if (pressed[0] && !prevButtons.current[0]) {
           (document.activeElement as HTMLElement | null)?.click();
+        }
+        if (pressed[1] && !prevButtons.current[1]) {
+          const modal = document.querySelector<HTMLElement>('[data-modal-open="true"]');
+          if (modal) {
+            modal.dispatchEvent(new CustomEvent('nav-escape', { bubbles: true }));
+          } else {
+            const el = document.activeElement as HTMLElement | null;
+            if (el && el !== document.body) el.blur();
+          }
         }
         prevButtons.current = pressed;
       }
