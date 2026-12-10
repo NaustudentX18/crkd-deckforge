@@ -1,0 +1,31 @@
+{
+  "meta": {
+    "id": "keyjam_mode9",
+    "name": "KeyJam Mode 9 (Keyboard + Mouse Emulation)",
+    "description": "Fallback profile for when the CRKD Blueberry Burst Pro enumerates as a composite USB HID keyboard/mouse (Mode 9). Maps KeyJam keystrokes and right-stick mouse movement into clean Steam Input actions so Gaming Mode doesn't treat the guitar as a broken desktop mouse.",
+    "target_appid": "0",
+    "mode_dial": "9",
+    "platform_slider": "PC"
+  },
+  "actions": [
+    {"1": "keyboard", "name": "Fret Keys (A S D F G)", "type": "keys"},
+    {"2": "keyboard", "name": "Strum (W / Space)", "type": "keys"},
+    {"3": "mouse", "name": "Right Knob Stick -> Mouse", "type": "mouse"},
+    {"4": "keyboard", "name": "Menu Keys (Arrows, Enter)", "type": "keys"}
+  ],
+  "bindings": [
+    {"source": "KEY_A", "output": "keyboard_a", "kind": "button", "note": "Green fret"},
+    {"source": "KEY_S", "output": "keyboard_s", "kind": "button", "note": "Red fret"},
+    {"source": "KEY_D", "output": "keyboard_d", "kind": "button", "note": "Yellow fret"},
+    {"source": "KEY_F", "output": "keyboard_f", "kind": "button", "note": "Blue fret"},
+    {"source": "KEY_G", "output": "keyboard_g", "kind": "button", "note": "Orange fret"},
+    {"source": "KEY_W", "output": "keyboard_w", "kind": "button", "note": "Strum up"},
+    {"source": "KEY_SPACE", "output": "keyboard_space", "kind": "button", "note": "Strum down"},
+    {"source": "KEY_Q", "output": "keyboard_q", "kind": "button", "note": "Tilt / Overdrive"},
+    {"source": "MOUSE_REL_X", "output": "mouse_abs", "kind": "axis", "note": "Right knob stick X -> mouse"},
+    {"source": "MOUSE_REL_Y", "output": "mouse_abs", "kind": "axis", "note": "Right knob stick Y -> mouse"},
+    {"source": "BTN_LEFT", "output": "mouse_left", "kind": "button", "note": "Knob click / select"},
+    {"source": "KEY_ENTER", "output": "keyboard_enter", "kind": "button", "note": "Confirm in menus"}
+  ],
+  "steam_deck_note": "In Gaming Mode, add the game as a non-Steam shortcut and use 'Controller Layout > Keyboard (WASD)' template, then bind these keys. This profile ships the mapping skeleton; Steam may still ask you to confirm the keyboard template once."
+}

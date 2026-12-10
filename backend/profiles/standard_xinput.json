@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "id": "standard_xinput",
+    "name": "Universal Rhythm Game (XInput / Mode 1 Gamepad)",
+    "description": "Clean 1:1 mapping for Clone Hero, YARG and standard Steam rhythm titles. Use with Platform Slider = PC and Mode Dial = 1.",
+    "target_appid": "0",
+    "mode_dial": "1",
+    "platform_slider": "PC"
+  },
+  "actions": [
+    {"1": "gamepad", "name": "Standard Gamepad", "type": "gamepad"}
+  ],
+  "bindings": [
+    {"source": "BTN_SOUTH", "output": "button_south", "kind": "button", "note": "Fret 1 (green)"},
+    {"source": "BTN_EAST", "output": "button_east", "kind": "button", "note": "Fret 2 (red)"},
+    {"source": "BTN_NORTH", "output": "button_north", "kind": "button", "note": "Fret 3 (yellow)"},
+    {"source": "BTN_WEST", "output": "button_west", "kind": "button", "note": "Fret 4 (blue)"},
+    {"source": "BTN_TL", "output": "button_l1", "kind": "button", "note": "Fret 5 (orange)"},
+    {"source": "BTN_TL2", "output": "button_l2", "kind": "axis", "note": "Whammy / tilt OD"},
+    {"source": "BTN_TR", "output": "button_r1", "kind": "button", "note": "Strum assist"},
+    {"source": "BTN_THUMBL", "output": "button_l3", "kind": "button", "note": "Strum up"},
+    {"source": "BTN_THUMBR", "output": "button_r3", "kind": "button", "note": "Strum down"},
+    {"source": "ABS_X", "output": "stick_left_x", "kind": "axis", "note": "Left stick X (menus)"},
+    {"source": "ABS_Y", "output": "stick_left_y", "kind": "axis", "note": "Left stick Y (menus)"},
+    {"source": "ABS_RX", "output": "stick_right_x", "kind": "axis", "note": "Knob stick X"},
+    {"source": "ABS_RY", "output": "stick_right_y", "kind": "axis", "note": "Knob stick Y"},
+    {"source": "ABS_HAT0X", "output": "dpad_x", "kind": "axis", "note": "D-pad"},
+    {"source": "ABS_HAT0Y", "output": "dpad_y", "kind": "axis", "note": "D-pad"},
+    {"source": "BTN_START", "output": "button_start", "kind": "button", "note": "Start"},
+    {"source": "BTN_SELECT", "output": "button_select", "kind": "button", "note": "Select"},
+    {"source": "BTN_MODE", "output": "button_guide", "kind": "button", "note": "CRKD Home"}
+  ]
+}

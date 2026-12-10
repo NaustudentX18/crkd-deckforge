@@ -1,0 +1,47 @@
+{
+  "meta": {
+    "id": "stage_tour_4452700",
+    "name": "Stage Tour (AppID 4452700) — Native + KeyJam Hybrid",
+    "description": "5-lane frets, strum up/down, whammy, tilt-to-overdrive and full nav-hub menu browsing for Steam Stage Tour on Deck OLED. Works whether the guitar enumerates as a Mode 1 gamepad or Mode 9 KeyJam composite.",
+    "target_appid": "4452700",
+    "mode_dial": "1 (or 9 with keyboard bindings below)",
+    "platform_slider": "PC"
+  },
+  "actions": [
+    {"1": "gamepad", "name": "Fret Green", "type": "button"},
+    {"2": "gamepad", "name": "Fret Red", "type": "button"},
+    {"3": "gamepad", "name": "Fret Yellow", "type": "button"},
+    {"4": "gamepad", "name": "Fret Blue", "type": "button"},
+    {"5": "gamepad", "name": "Fret Orange", "type": "button"},
+    {"6": "gamepad", "name": "Strum Up", "type": "button"},
+    {"7": "gamepad", "name": "Strum Down", "type": "button"},
+    {"8": "gamepad", "name": "Whammy", "type": "axis"},
+    {"9": "gamepad", "name": "Tilt / Star Power", "type": "button"},
+    {"10": "gamepad", "name": "Menu Nav Hub", "type": "dpad"}
+  ],
+  "bindings": [
+    {"source": "BTN_SOUTH", "output": "button_south", "kind": "button", "note": "Green fret"},
+    {"source": "BTN_EAST", "output": "button_east", "kind": "button", "note": "Red fret"},
+    {"source": "BTN_NORTH", "output": "button_north", "kind": "button", "note": "Yellow fret"},
+    {"source": "BTN_WEST", "output": "button_west", "kind": "button", "note": "Blue fret"},
+    {"source": "BTN_TL", "output": "button_l1", "kind": "button", "note": "Orange fret"},
+    {"source": "BTN_THUMBL", "output": "button_l3", "kind": "button", "note": "Strum Up"},
+    {"source": "BTN_THUMBR", "output": "button_r3", "kind": "button", "note": "Strum Down"},
+    {"source": "ABS_RY", "output": "trigger_right", "kind": "axis", "note": "Whammy bar analog deflection"},
+    {"source": "BTN_TL2", "output": "button_l2", "kind": "button", "note": "Tilt sensor -> Overdrive/Star Power"},
+    {"source": "ABS_HAT0X", "output": "dpad_stick_abs", "kind": "axis", "note": "Headstock D-pad"},
+    {"source": "ABS_HAT0Y", "output": "dpad_stick_abs", "kind": "axis", "note": "Headstock D-pad"},
+    {"source": "BTN_START", "output": "button_start", "kind": "button", "note": "Pause / menu"},
+    {"source": "BTN_SELECT", "output": "button_select", "kind": "button", "note": "Back / guide"}
+  ],
+  "keyjam_fallback": {
+    "description": "Mode 9 KeyJam exposes a keyboard+mouse composite. These keystrokes are what Steam Input sees; map them in Big Picture if Mode 1 is ignored.",
+    "keys": {
+      "fret_green": "KEY_A", "fret_red": "KEY_S", "fret_yellow": "KEY_D",
+      "fret_blue": "KEY_F", "fret_orange": "KEY_G",
+      "strum_up": "KEY_W", "strum_down": "KEY_SPACE",
+      "whammy": "MOUSE_REL_WHEEL", "tilt_od": "KEY_Q",
+      "menu_nav": "ARROW_KEYS"
+    }
+  }
+}

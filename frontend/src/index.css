@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body {
+  @apply bg-oled-bg text-gray-100 font-display antialiased select-none;
+  touch-action: manipulation;
+}
+.nav-focus {
+  @apply outline outline-2 outline-berry-light ring-4 ring-berry/40 rounded-lg;
+}
+.tab-active {
+  @apply bg-berry text-white;
+}
+button, [role='button'] { @apply transition-colors; }

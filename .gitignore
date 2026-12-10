@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local state & logs
+*.log
+crkd-deckforge.db
+
+# Editor/OS
+.DS_Store
+.idea/
+.vscode/
